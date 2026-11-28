@@ -14,7 +14,7 @@ import streamlit as st
 # ----------------------------------------------------------------------------
 BASE_URL = "https://v3.football.api-sports.io"
 LEAGUE_ID = 39            # Premier League
-SEASON = 2024             # sezóna 2026/2027
+SEASON = 2024             # free plán API-Football pokrýva len sezóny 2022-2024; pri platenom pláne dajte 2026
 PENALTY_XG_VALUE = 0.78   # priemerné xG jednej penalty
 CACHE_FILE = "match_cache.json"
 BATCH_SIZE = 20           # API-Football vráti max. 20 zápasov v jednom volaní
@@ -81,31 +81,45 @@ def save_store(store):
 
 
 def ensure_details(api_key, fixture_ids, max_calls):
-    """Dotiahne štatistiky + udalosti chýbajúcich zápasov, 20 zápasov = 1 API volanie."""
+    """Dotiahne štatistiky + udalosti chýbajúcich zápasov.
+    Najprv skúsi 20 zápasov na jedno volanie; ak to plán nedovolí (free), ide po jednom zápase."""
     store = detail_store()
     missing = [i for i in fixture_ids if i not in store]
     if not missing:
         return 0, None
-    chunks = [missing[k:k + BATCH_SIZE] for k in range(0, len(missing), BATCH_SIZE)]
     bar = st.progress(0.0, text="Sťahujem štatistiky zápasov…")
     msg = None
-    for n, chunk in enumerate(chunks):
-        if n >= max_calls:
-            msg = "Dosiahnutý nastavený limit API volaní – zvyšok sa dotiahne pri ďalšom načítaní."
+    calls = 0
+    pos = 0
+    batch_ok = st.session_state.get("batch_ok", True)
+    while pos < len(missing):
+        if calls >= max_calls:
+            msg = (f"Dosiahnutý limit {int(max_calls)} API volaní – zvyšných {len(missing) - pos} zápasov "
+                   "sa dotiahne pri ďalšom načítaní (free plán: najlepšie ďalší deň).")
             break
+        size = BATCH_SIZE if batch_ok else 1
+        chunk = missing[pos:pos + size]
+        params = {"ids": "-".join(str(i) for i in chunk)} if batch_ok else {"id": chunk[0]}
         try:
-            resp = api_get(api_key, "fixtures", {"ids": "-".join(str(i) for i in chunk)})
+            resp = api_get(api_key, "fixtures", params)
         except ApiError as e:
+            if batch_ok and "ids parameter" in str(e).lower():
+                batch_ok = False
+                st.session_state["batch_ok"] = False
+                continue
             msg = f"API zastavilo sťahovanie: {e}"
             break
+        calls += 1
         for fx in resp:
             store[fx["fixture"]["id"]] = {
                 "statistics": fx.get("statistics", []),
                 "events": fx.get("events", []),
             }
+        pos += len(chunk)
         save_store(store)
-        bar.progress((n + 1) / len(chunks), text=f"Sťahujem štatistiky zápasov… ({n + 1}/{len(chunks)})")
-        if n < len(chunks) - 1:
+        bar.progress(min(1.0, pos / len(missing)),
+                     text=f"Sťahujem štatistiky zápasov… ({min(pos, len(missing))}/{len(missing)})")
+        if pos < len(missing):
             time.sleep(6.5)  # free plán má limit ~10 volaní za minútu
     bar.empty()
     still_missing = len([i for i in fixture_ids if i not in store])
@@ -444,8 +458,8 @@ def main():
         except Exception:
             pass
         api_key = st.text_input("Váš API-Football kľúč:", value=default_key, type="password")
-        max_calls = st.number_input("Max. API volaní na jedno načítanie", 1, 60, 25,
-                                    help="Jedno volanie stiahne 20 zápasov. Free plán má 100 volaní denne.")
+        max_calls = st.number_input("Max. API volaní na jedno načítanie", 1, 95, 80,
+                                    help="Free plán: 1 volanie = 1 zápas, limit 100 volaní denne. Platený plán: 1 volanie = 20 zápasov.")
         force = st.button("Načítať nové zápasy / obnoviť")
         if "api_remaining" in st.session_state:
             st.caption(f"Zostávajúce API volania dnes: {st.session_state['api_remaining']}")
@@ -484,7 +498,7 @@ def main():
         st.stop()
 
     if not fixtures:
-        st.warning("Nenašli sa žiadne odohrané zápasy pre sezónu 2026/2027.")
+        st.warning(f"Nenašli sa žiadne odohrané zápasy pre sezónu {SEASON}.")
         st.stop()
 
     ids = [f["fixture"]["id"] for f in fixtures]
