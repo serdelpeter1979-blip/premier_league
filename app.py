@@ -14,7 +14,7 @@ import streamlit as st
 # ----------------------------------------------------------------------------
 BASE_URL = "https://v3.football.api-sports.io"
 LEAGUE_ID = 39            # Premier League
-SEASON = 2026             # sezóna 2026/2027
+SEASON = 2024             # sezóna 2026/2027
 PENALTY_XG_VALUE = 0.78   # priemerné xG jednej penalty
 CACHE_FILE = "match_cache.json"
 BATCH_SIZE = 20           # API-Football vráti max. 20 zápasov v jednom volaní
